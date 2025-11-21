@@ -1,0 +1,707 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import { 
+  User, Lock, MapPin, Calendar, CheckCircle, 
+  XCircle, Clock, FileText, Download, Users, 
+  LogOut, Plus, Trash2, GraduationCap, School,
+  ChevronDown
+} from 'lucide-react';
+
+// --- MOCK SECURITY UTILS (Simulasi Backend) ---
+// Dalam aplikasi nyata, ini dilakukan di server.
+const mockBcryptHash = (text) => `hashed_${text.split('').reverse().join('')}`;
+const mockVerifyPassword = (input, hash) => mockBcryptHash(input) === hash;
+const mockGenerateJWT = (user) => `header.${btoa(JSON.stringify(user))}.signature`;
+
+// --- DATA AWAL (SEED DATA) ---
+const INITIAL_USERS = [
+  { id: 1, username: 'admin', password: mockBcryptHash('password123'), role: 'admin', name: 'Administrator', classId: null },
+  { id: 2, username: 'guru', password: mockBcryptHash('password123'), role: 'teacher', name: 'Budi Santoso, S.Pd', classId: 'X-A' },
+  { id: 3, username: 'siswa', password: mockBcryptHash('password123'), role: 'student', name: 'Ahmad Rizki', classId: 'X-A' },
+  { id: 4, username: 'siswa2', password: mockBcryptHash('password123'), role: 'student', name: 'Siti Aminah', classId: 'X-A' },
+];
+
+const INITIAL_ATTENDANCE = [
+  { id: 101, userId: 3, name: 'Ahmad Rizki', classId: 'X-A', date: '2023-10-25', time: '06:55', status: 'Hadir', location: '-6.589, 106.746', note: '-' },
+  { id: 102, userId: 4, name: 'Siti Aminah', classId: 'X-A', date: '2023-10-25', time: '07:10', status: 'Sakit', location: '-', note: 'Demam' },
+];
+
+const CLASSES = ['X-A', 'X-B', 'XI-IPA', 'XI-IPS', 'XII-IPA', 'XII-IPS'];
+
+export default function App() {
+  // --- STATE MANAGEMENT ---
+  const [users, setUsers] = useState(() => {
+    const saved = localStorage.getItem('sman1_users');
+    return saved ? JSON.parse(saved) : INITIAL_USERS;
+  });
+
+  const [attendance, setAttendance] = useState(() => {
+    const saved = localStorage.getItem('sman1_attendance');
+    return saved ? JSON.parse(saved) : INITIAL_ATTENDANCE;
+  });
+
+  const [currentUser, setCurrentUser] = useState(null);
+  const [loading, setLoading] = useState(false); // Untuk simulasi loading login
+
+  // Simpan data ke localStorage setiap kali berubah
+  useEffect(() => {
+    localStorage.setItem('sman1_users', JSON.stringify(users));
+    localStorage.setItem('sman1_attendance', JSON.stringify(attendance));
+  }, [users, attendance]);
+
+  // --- ACTIONS ---
+
+  const handleLogin = (username, password, role, classId) => {
+    setLoading(true);
+    setTimeout(() => {
+      // Cari user yang ada
+      let user = users.find(u => u.username === username);
+
+      if (user) {
+        // Jika user ada, cek password dan role
+        if (mockVerifyPassword(password, user.password)) {
+           if (user.role !== role) {
+             alert(`Username '${username}' terdaftar sebagai ${user.role}, bukan ${role}.`);
+             setLoading(false);
+             return;
+           }
+           // Login Sukses User Lama
+           const token = mockGenerateJWT({ id: user.id, role: user.role });
+           sessionStorage.setItem('token', token);
+           setCurrentUser(user);
+        } else {
+          alert("Password salah untuk user yang sudah ada!");
+        }
+      } else {
+        // FITUR BARU: Auto-Register dengan Kelas yang dipilih
+        const newUser = {
+          id: Date.now(),
+          username: username,
+          password: mockBcryptHash(password),
+          role: role,
+          name: username, // Gunakan username sebagai nama tampilan
+          classId: role === 'admin' ? null : classId // Gunakan kelas yang dipilih dari Login Page
+        };
+        
+        const newUsersList = [...users, newUser];
+        setUsers(newUsersList);
+        
+        // Langsung login
+        const token = mockGenerateJWT({ id: newUser.id, role: newUser.role });
+        sessionStorage.setItem('token', token);
+        setCurrentUser(newUser);
+        alert(`Akun baru dibuat sebagai ${role} di kelas ${classId || '-'}!`);
+      }
+      setLoading(false);
+    }, 800);
+  };
+
+  const handleLogout = () => {
+    sessionStorage.removeItem('token');
+    setCurrentUser(null);
+  };
+
+  const handleCheckIn = (status, note, location) => {
+    const now = new Date();
+    const dateStr = now.toISOString().split('T')[0];
+    const timeStr = now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+    
+    // Cek apakah sudah absen hari ini
+    const alreadyCheckedIn = attendance.find(
+      a => a.userId === currentUser.id && a.date === dateStr
+    );
+
+    if (alreadyCheckedIn) {
+      alert("Anda sudah melakukan presensi hari ini.");
+      return;
+    }
+
+    const newRecord = {
+      id: Date.now(),
+      userId: currentUser.id,
+      name: currentUser.name,
+      classId: currentUser.classId,
+      date: dateStr,
+      time: timeStr,
+      status,
+      location: location || "Lokasi Sekolah",
+      note: note || "-"
+    };
+
+    setAttendance([newRecord, ...attendance]);
+    alert(`Berhasil Check-in: ${status}`);
+  };
+
+  // --- COMPONENTS RENDERER ---
+
+  if (!currentUser) {
+    return <LoginPage onLogin={handleLogin} loading={loading} />;
+  }
+
+  return (
+    <div className="min-h-screen bg-gray-50 font-sans text-gray-800">
+      <Navbar user={currentUser} onLogout={handleLogout} />
+      <main className="container mx-auto p-4 md:p-6">
+        {currentUser.role === 'student' && (
+          <StudentDashboard user={currentUser} attendance={attendance} onCheckIn={handleCheckIn} />
+        )}
+        {currentUser.role === 'teacher' && (
+          <TeacherDashboard user={currentUser} attendance={attendance} users={users} setAttendance={setAttendance} />
+        )}
+        {currentUser.role === 'admin' && (
+          <AdminDashboard users={users} setUsers={setUsers} attendance={attendance} />
+        )}
+      </main>
+    </div>
+  );
+}
+
+// --- SUB-COMPONENTS ---
+
+function LoginPage({ onLogin, loading }) {
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [role, setRole] = useState('student'); // Default role
+  const [selectedClass, setSelectedClass] = useState(CLASSES[0]); // Default class
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    onLogin(username, password, role, selectedClass);
+  };
+
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-green-600 to-blue-700 p-4">
+      <div className="bg-white rounded-2xl shadow-xl w-full max-w-md overflow-hidden">
+        <div className="bg-gray-50 p-6 text-center border-b border-gray-100">
+          <div className="inline-flex items-center justify-center w-16 h-16 bg-green-100 text-green-600 rounded-full mb-4">
+            <School size={32} />
+          </div>
+          <h1 className="text-2xl font-bold text-gray-800">SMAN 1 DRAMAGA</h1>
+          <p className="text-gray-500 text-sm mt-1">Sistem Absensi Online Terpadu</p>
+        </div>
+        
+        <form onSubmit={handleSubmit} className="p-8 space-y-5">
+          {/* Pilihan Role */}
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">Login Sebagai</label>
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => setRole('student')}
+                className={`py-2 px-1 text-sm rounded-lg border transition ${role === 'student' ? 'bg-green-600 text-white border-green-600' : 'bg-white text-gray-600 hover:bg-gray-50'}`}
+              >
+                Siswa
+              </button>
+              <button
+                type="button"
+                onClick={() => setRole('teacher')}
+                className={`py-2 px-1 text-sm rounded-lg border transition ${role === 'teacher' ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-gray-600 hover:bg-gray-50'}`}
+              >
+                Wali Kelas
+              </button>
+              <button
+                type="button"
+                onClick={() => setRole('admin')}
+                className={`py-2 px-1 text-sm rounded-lg border transition ${role === 'admin' ? 'bg-purple-600 text-white border-purple-600' : 'bg-white text-gray-600 hover:bg-gray-50'}`}
+              >
+                Admin
+              </button>
+            </div>
+          </div>
+
+          {/* Pilihan Kelas (Hanya muncul jika bukan Admin) */}
+          {role !== 'admin' && (
+            <div className="animate-fade-in">
+              <label className="block text-sm font-medium text-gray-700 mb-2">Pilih Kelas</label>
+              <div className="relative">
+                <ChevronDown className="absolute right-3 top-3 text-gray-400 pointer-events-none" size={20} />
+                <select 
+                  value={selectedClass} 
+                  onChange={(e) => setSelectedClass(e.target.value)}
+                  className="w-full pl-4 pr-10 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent outline-none transition appearance-none bg-white"
+                >
+                  {CLASSES.map((cls) => (
+                    <option key={cls} value={cls}>{cls}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          )}
+
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">Username</label>
+            <div className="relative">
+              <User className="absolute left-3 top-3 text-gray-400" size={20} />
+              <input
+                type="text"
+                required
+                className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent outline-none transition"
+                placeholder="Buat atau masukkan username"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+              />
+            </div>
+          </div>
+          
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">Password</label>
+            <div className="relative">
+              <Lock className="absolute left-3 top-3 text-gray-400" size={20} />
+              <input
+                type="password"
+                required
+                className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent outline-none transition"
+                placeholder="Buat atau masukkan password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            disabled={loading}
+            className={`w-full text-white font-semibold py-3 rounded-lg transition duration-300 flex items-center justify-center shadow-md hover:shadow-lg transform active:scale-95 ${
+              role === 'student' ? 'bg-green-600 hover:bg-green-700' :
+              role === 'teacher' ? 'bg-blue-600 hover:bg-blue-700' :
+              'bg-purple-600 hover:bg-purple-700'
+            }`}
+          >
+            {loading ? 'Memproses...' : `Masuk sebagai ${role === 'student' ? 'Siswa' : role === 'teacher' ? 'Wali Kelas' : 'Admin'}`}
+          </button>
+
+          <div className="mt-4 text-center text-xs text-gray-400">
+            <p>Fitur Bebas Akses Aktif:</p>
+            <p>Masukkan Username/Password baru untuk otomatis mendaftar di kelas yang dipilih.</p>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+function Navbar({ user, onLogout }) {
+  const roleName = {
+    admin: 'Administrator',
+    teacher: 'Wali Kelas',
+    student: 'Siswa'
+  };
+
+  return (
+    <nav className="bg-white shadow-md sticky top-0 z-10">
+      <div className="container mx-auto px-4 py-3 flex justify-between items-center">
+        <div className="flex items-center space-x-3">
+          <div className="bg-green-600 p-2 rounded-lg text-white">
+            <GraduationCap size={24} />
+          </div>
+          <div>
+            <h2 className="font-bold text-lg leading-none text-green-700">SMAN 1 DRAMAGA</h2>
+            <p className="text-xs text-gray-500 mt-1">Dashboard {roleName[user.role]}</p>
+          </div>
+        </div>
+        <div className="flex items-center space-x-4">
+          <div className="hidden md:block text-right">
+            <p className="text-sm font-semibold text-gray-800">{user.name}</p>
+            {user.classId && <p className="text-xs text-gray-500">Kelas {user.classId}</p>}
+          </div>
+          <button 
+            onClick={onLogout}
+            className="p-2 text-red-500 hover:bg-red-50 rounded-full transition"
+            title="Keluar"
+          >
+            <LogOut size={20} />
+          </button>
+        </div>
+      </div>
+    </nav>
+  );
+}
+
+// --- STUDENT DASHBOARD ---
+
+function StudentDashboard({ user, attendance, onCheckIn }) {
+  const [gpsLoc, setGpsLoc] = useState(null);
+  const [note, setNote] = useState('');
+  const [status, setStatus] = useState('Hadir');
+
+  const history = attendance.filter(a => a.userId === user.id).sort((a, b) => b.id - a.id);
+  const today = new Date().toISOString().split('T')[0];
+  const hasCheckedIn = history.some(h => h.date === today);
+
+  const getLocation = () => {
+    if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => setGpsLoc(`${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)}`),
+        () => setGpsLoc("GPS Error / Tidak Diizinkan")
+      );
+    } else {
+      setGpsLoc("Browser tidak support GPS");
+    }
+  };
+
+  return (
+    <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+      {/* Kartu Check-In */}
+      <div className="md:col-span-1 space-y-6">
+        <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6">
+          <h3 className="text-lg font-bold mb-4 flex items-center text-gray-800">
+            <Clock className="mr-2 text-green-600" size={20} /> Presensi Hari Ini
+          </h3>
+          
+          {hasCheckedIn ? (
+            <div className="bg-green-50 border border-green-200 rounded-lg p-4 text-center">
+              <CheckCircle className="mx-auto text-green-500 mb-2" size={40} />
+              <p className="text-green-800 font-medium">Anda sudah presensi hari ini.</p>
+              <p className="text-sm text-green-600 mt-1">Terima kasih!</p>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <div className="grid grid-cols-3 gap-2">
+                {['Hadir', 'Izin', 'Sakit'].map(opt => (
+                  <button
+                    key={opt}
+                    onClick={() => setStatus(opt)}
+                    className={`py-2 px-1 rounded-lg text-sm font-medium border transition ${
+                      status === opt 
+                        ? 'bg-blue-600 text-white border-blue-600' 
+                        : 'bg-white text-gray-600 hover:bg-gray-50'
+                    }`}
+                  >
+                    {opt}
+                  </button>
+                ))}
+              </div>
+
+              {(status === 'Izin' || status === 'Sakit') && (
+                <textarea
+                  className="w-full p-3 text-sm border rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
+                  placeholder="Tulis alasan..."
+                  rows="2"
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                />
+              )}
+
+              <div className="flex items-center justify-between bg-gray-50 p-3 rounded-lg text-xs text-gray-500">
+                <span className="flex items-center">
+                  <MapPin size={14} className="mr-1" /> {gpsLoc || "Mencari lokasi..."}
+                </span>
+                <button onClick={getLocation} className="text-blue-600 hover:underline">Refresh</button>
+              </div>
+
+              <button
+                onClick={() => onCheckIn(status, note, gpsLoc)}
+                className="w-full bg-green-600 hover:bg-green-700 text-white py-3 rounded-lg font-semibold shadow-lg transition transform active:scale-95"
+              >
+                Kirim Presensi
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Riwayat */}
+      <div className="md:col-span-2">
+        <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
+          <div className="p-6 border-b border-gray-100 flex justify-between items-center">
+            <h3 className="text-lg font-bold text-gray-800 flex items-center">
+              <FileText className="mr-2 text-blue-600" size={20} /> Riwayat Kehadiran
+            </h3>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm text-left">
+              <thead className="bg-gray-50 text-gray-600 font-medium border-b">
+                <tr>
+                  <th className="py-3 px-4">Tanggal</th>
+                  <th className="py-3 px-4">Jam</th>
+                  <th className="py-3 px-4">Status</th>
+                  <th className="py-3 px-4">Lokasi</th>
+                  <th className="py-3 px-4">Catatan</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {history.length > 0 ? history.map(row => (
+                  <tr key={row.id} className="hover:bg-gray-50">
+                    <td className="py-3 px-4">{row.date}</td>
+                    <td className="py-3 px-4 font-mono text-xs">{row.time}</td>
+                    <td className="py-3 px-4">
+                      <span className={`px-2 py-1 rounded-full text-xs font-semibold ${
+                        row.status === 'Hadir' ? 'bg-green-100 text-green-700' :
+                        row.status === 'Sakit' ? 'bg-yellow-100 text-yellow-700' :
+                        'bg-blue-100 text-blue-700'
+                      }`}>
+                        {row.status}
+                      </span>
+                    </td>
+                    <td className="py-3 px-4 text-gray-500 text-xs truncate max-w-[150px]">{row.location}</td>
+                    <td className="py-3 px-4 text-gray-500 italic">{row.note}</td>
+                  </tr>
+                )) : (
+                  <tr>
+                    <td colSpan="5" className="py-8 text-center text-gray-400">Belum ada data presensi.</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// --- TEACHER DASHBOARD ---
+
+function TeacherDashboard({ user, attendance, users, setAttendance }) {
+  const [filterDate, setFilterDate] = useState(new Date().toISOString().split('T')[0]);
+  
+  // Filter siswa yang kelasnya sama dengan guru
+  const classStudents = users.filter(u => u.role === 'student' && u.classId === user.classId);
+  const studentIds = classStudents.map(s => s.id);
+  
+  // Filter absensi berdasarkan kelas dan tanggal
+  const classAttendance = attendance.filter(a => 
+    studentIds.includes(a.userId) && 
+    (filterDate === '' || a.date === filterDate)
+  );
+
+  const exportCSV = () => {
+    let csvContent = "data:text/csv;charset=utf-8,Nama,Kelas,Tanggal,Jam,Status,Catatan\n";
+    classAttendance.forEach(row => {
+      csvContent += `${row.name},${row.classId},${row.date},${row.time},${row.status},${row.note}\n`;
+    });
+    const encodedUri = encodeURI(csvContent);
+    const link = document.createElement("a");
+    link.setAttribute("href", encodedUri);
+    link.setAttribute("download", `laporan_absensi_${user.classId}_${filterDate}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  const deleteRecord = (id) => {
+    if(confirm("Hapus catatan ini?")) {
+      setAttendance(attendance.filter(a => a.id !== id));
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6">
+        <div className="flex flex-col md:flex-row justify-between items-center mb-6 gap-4">
+          <div>
+            <h2 className="text-xl font-bold text-gray-800">Rekap Presensi Kelas {user.classId}</h2>
+            <p className="text-gray-500 text-sm">Kelola dan pantau kehadiran siswa Anda.</p>
+          </div>
+          <div className="flex space-x-2 w-full md:w-auto">
+            <input 
+              type="date" 
+              value={filterDate} 
+              onChange={(e) => setFilterDate(e.target.value)}
+              className="border p-2 rounded-lg text-sm flex-1 md:w-auto"
+            />
+            <button onClick={exportCSV} className="bg-blue-600 text-white px-4 py-2 rounded-lg text-sm font-medium flex items-center hover:bg-blue-700 transition">
+              <Download size={16} className="mr-2" /> Ekspor CSV
+            </button>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm text-left">
+            <thead className="bg-gray-100 text-gray-700 font-semibold">
+              <tr>
+                <th className="p-3 rounded-l-lg">Nama Siswa</th>
+                <th className="p-3">Waktu</th>
+                <th className="p-3">Status</th>
+                <th className="p-3">Catatan</th>
+                <th className="p-3 text-right rounded-r-lg">Aksi</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-gray-100">
+              {classStudents.map(student => {
+                // Cari log siswa ini di tanggal terpilih
+                const log = classAttendance.find(a => a.userId === student.id);
+                
+                return (
+                  <tr key={student.id} className="hover:bg-gray-50">
+                    <td className="p-3 font-medium text-gray-800">{student.name}</td>
+                    <td className="p-3 text-gray-600">{log ? log.time : '-'}</td>
+                    <td className="p-3">
+                      {log ? (
+                        <span className={`px-2 py-1 rounded-full text-xs font-semibold ${
+                          log.status === 'Hadir' ? 'bg-green-100 text-green-700' :
+                          log.status === 'Sakit' ? 'bg-yellow-100 text-yellow-700' :
+                          'bg-blue-100 text-blue-700'
+                        }`}>
+                          {log.status}
+                        </span>
+                      ) : (
+                        <span className="text-red-500 text-xs font-bold bg-red-50 px-2 py-1 rounded">Alfa</span>
+                      )}
+                    </td>
+                    <td className="p-3 text-gray-500 italic">{log ? log.note : '-'}</td>
+                    <td className="p-3 text-right">
+                      {log && (
+                        <button onClick={() => deleteRecord(log.id)} className="text-red-500 hover:bg-red-50 p-1 rounded">
+                          <Trash2 size={16} />
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          {classStudents.length === 0 && <p className="text-center py-4 text-gray-400">Tidak ada siswa di kelas ini.</p>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// --- ADMIN DASHBOARD ---
+
+function AdminDashboard({ users, setUsers, attendance }) {
+  const [activeTab, setActiveTab] = useState('users');
+  const [newUser, setNewUser] = useState({ username: '', password: '', name: '', role: 'student', classId: 'X-A' });
+
+  const handleAddUser = (e) => {
+    e.preventDefault();
+    const id = Date.now();
+    const user = {
+      ...newUser,
+      id,
+      password: mockBcryptHash(newUser.password) // Hash password saat simpan
+    };
+    setUsers([...users, user]);
+    setNewUser({ username: '', password: '', name: '', role: 'student', classId: 'X-A' });
+    alert("User berhasil ditambahkan!");
+  };
+
+  const handleDeleteUser = (id) => {
+    if (confirm("Hapus user ini?")) {
+      setUsers(users.filter(u => u.id !== id));
+    }
+  };
+
+  return (
+    <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
+      {/* Sidebar Menu Admin */}
+      <div className="md:col-span-1 bg-white rounded-xl shadow-sm p-4 h-fit">
+        <ul className="space-y-2">
+          <li>
+            <button 
+              onClick={() => setActiveTab('users')}
+              className={`w-full text-left px-4 py-2 rounded-lg text-sm font-medium transition ${activeTab === 'users' ? 'bg-green-100 text-green-700' : 'text-gray-600 hover:bg-gray-50'}`}
+            >
+              <Users size={16} className="inline mr-2" /> Manajemen User
+            </button>
+          </li>
+          <li>
+            <button 
+              onClick={() => setActiveTab('recap')}
+              className={`w-full text-left px-4 py-2 rounded-lg text-sm font-medium transition ${activeTab === 'recap' ? 'bg-green-100 text-green-700' : 'text-gray-600 hover:bg-gray-50'}`}
+            >
+              <FileText size={16} className="inline mr-2" /> Rekap Sekolah
+            </button>
+          </li>
+        </ul>
+      </div>
+
+      {/* Content Area */}
+      <div className="md:col-span-3 bg-white rounded-xl shadow-sm p-6">
+        {activeTab === 'users' && (
+          <div>
+            <h3 className="text-lg font-bold mb-4">Manajemen Siswa & Guru</h3>
+            
+            {/* Form Tambah User */}
+            <form onSubmit={handleAddUser} className="bg-gray-50 p-4 rounded-lg mb-6 border border-gray-200">
+              <h4 className="font-semibold text-sm mb-3">Tambah User Baru</h4>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-3">
+                <input required placeholder="Username" className="p-2 border rounded" value={newUser.username} onChange={e => setNewUser({...newUser, username: e.target.value})} />
+                <input required placeholder="Password" type="password" className="p-2 border rounded" value={newUser.password} onChange={e => setNewUser({...newUser, password: e.target.value})} />
+                <input required placeholder="Nama Lengkap" className="p-2 border rounded" value={newUser.name} onChange={e => setNewUser({...newUser, name: e.target.value})} />
+                <select className="p-2 border rounded" value={newUser.role} onChange={e => setNewUser({...newUser, role: e.target.value})}>
+                  <option value="student">Siswa</option>
+                  <option value="teacher">Wali Kelas</option>
+                  <option value="admin">Admin</option>
+                </select>
+                {newUser.role !== 'admin' && (
+                  <select className="p-2 border rounded" value={newUser.classId} onChange={e => setNewUser({...newUser, classId: e.target.value})}>
+                    {CLASSES.map(c => <option key={c} value={c}>{c}</option>)}
+                  </select>
+                )}
+              </div>
+              <button type="submit" className="bg-green-600 text-white px-4 py-2 rounded text-sm hover:bg-green-700 flex items-center">
+                <Plus size={16} className="mr-1" /> Tambah
+              </button>
+            </form>
+
+            {/* List User */}
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="bg-gray-100 font-semibold text-gray-700">
+                  <tr>
+                    <th className="p-2 text-left">Nama</th>
+                    <th className="p-2 text-left">Role</th>
+                    <th className="p-2 text-left">Kelas</th>
+                    <th className="p-2 text-right">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y">
+                  {users.map(u => (
+                    <tr key={u.id}>
+                      <td className="p-2">{u.name} <span className="text-gray-400 text-xs">({u.username})</span></td>
+                      <td className="p-2 capitalize">{u.role}</td>
+                      <td className="p-2">{u.classId || '-'}</td>
+                      <td className="p-2 text-right">
+                        {u.username !== 'admin' && (
+                          <button onClick={() => handleDeleteUser(u.id)} className="text-red-500 hover:bg-red-50 p-1 rounded">
+                            <Trash2 size={16} />
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'recap' && (
+          <div>
+            <h3 className="text-lg font-bold mb-4">Total Data Sekolah</h3>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+              <div className="bg-blue-50 p-4 rounded-lg border border-blue-100">
+                <p className="text-xs text-blue-600 uppercase font-bold">Total Siswa</p>
+                <p className="text-2xl font-bold text-blue-800">{users.filter(u => u.role === 'student').length}</p>
+              </div>
+              <div className="bg-green-50 p-4 rounded-lg border border-green-100">
+                <p className="text-xs text-green-600 uppercase font-bold">Total Presensi</p>
+                <p className="text-2xl font-bold text-green-800">{attendance.length}</p>
+              </div>
+              <div className="bg-purple-50 p-4 rounded-lg border border-purple-100">
+                <p className="text-xs text-purple-600 uppercase font-bold">Hadir</p>
+                <p className="text-2xl font-bold text-purple-800">{attendance.filter(a => a.status === 'Hadir').length}</p>
+              </div>
+              <div className="bg-yellow-50 p-4 rounded-lg border border-yellow-100">
+                <p className="text-xs text-yellow-600 uppercase font-bold">Sakit/Izin</p>
+                <p className="text-2xl font-bold text-yellow-800">{attendance.filter(a => a.status !== 'Hadir').length}</p>
+              </div>
+            </div>
+            
+            <h4 className="font-semibold text-gray-700 mb-2">Log Aktivitas Terbaru</h4>
+            <ul className="space-y-2">
+              {attendance.slice(0, 5).map(a => (
+                <li key={a.id} className="text-sm bg-gray-50 p-2 rounded flex justify-between">
+                  <span><b>{a.name}</b> ({a.classId}) - {a.status}</span>
+                  <span className="text-gray-500 text-xs">{a.date} {a.time}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
